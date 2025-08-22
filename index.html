@@ -1,0 +1,144 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Pharmacy Scheduler – Demo</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    body { margin:0; font:14px/1.4 system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; background:#f7f7fb; }
+    .wrap { max-width: 1200px; margin: 24px auto; padding: 0 16px; }
+    h1 { font-size: 22px; margin-bottom:16px; }
+    .card { background:#fff; border:1px solid #ddd; border-radius: 10px; padding:14px; margin-bottom:16px; }
+    table { border-collapse: collapse; width:100%; margin-top:12px; }
+    th, td { border:1px solid #ccc; padding:6px; text-align:left; }
+    th { background:#fafafa; }
+    .row { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:6px; }
+    input, button { padding:4px 8px; }
+    button { background:#111827; color:#fff; border:none; border-radius:6px; cursor:pointer; }
+    button.secondary { background:#e5e7eb; color:#111827; }
+    .roles { display:flex; gap:4px; flex-wrap:wrap; margin-left:10px; }
+    .roles label { font-size:12px; }
+    @media print { .noprint { display:none !important; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Pharmacy Scheduler Demo</h1>
+
+    <div class="card noprint">
+      <div class="row">
+        <input id="newName" type="text" placeholder="Staff name" />
+        <button id="addBtn">Add Staff</button>
+      </div>
+      <div id="staffList"></div>
+    </div>
+
+    <div class="card noprint">
+      <h3>Vault & Supply Planner</h3>
+      <table id="vsTable"></table>
+    </div>
+
+    <div class="card noprint">
+      <div class="row">
+        <button id="genBtn">Generate Schedule</button>
+        <button id="printBtn">Print</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Schedule</h3>
+      <div class="scroll"><table id="schedTable"></table></div>
+    </div>
+
+    <div class="card">
+      <h3>Lunch & Appointments</h3>
+      <div class="scroll"><table id="statusTable"></table></div>
+    </div>
+  </div>
+
+<script>
+const ROLES = ["Dispensing","Intake","Filling","Messages","Vault Tech","Supply Tech"];
+const AUTO_ROLES = ["Dispensing","Intake","Filling","Messages"];
+const startTime = 7.5*60, endTime = 16.5*60;
+const slots=[]; for(let t=startTime;t<endTime;t+=60){slots.push(t);}
+
+let staff=[];
+let vaultNeeded={}, supplyNeeded={};
+slots.forEach(s=>{vaultNeeded[s]=false; supplyNeeded[s]=false;});
+
+function fmt(t){let h=Math.floor(t/60),m=t%60;return `${String(h).padStart(2,'0')}:${m==0?"00":m}`;}
+
+function renderStaff(){
+  const div=document.getElementById("staffList"); div.innerHTML="";
+  staff.forEach((p,i)=>{
+    const row=document.createElement("div"); row.className="row";
+    row.append(p.name);
+    const rolesDiv=document.createElement("div"); rolesDiv.className="roles";
+    ROLES.forEach(r=>{
+      const cb=document.createElement("input"); cb.type="checkbox"; cb.checked=p.roles[r];
+      cb.onchange=()=>{p.roles[r]=cb.checked;};
+      const lab=document.createElement("label"); lab.append(cb,r);
+      rolesDiv.append(lab);
+    });
+    row.appendChild(rolesDiv);
+    div.appendChild(row);
+  });
+}
+
+function renderVS(){
+  let html="<tr><th>Time</th><th>Vault</th><th>Supply</th></tr>";
+  slots.forEach(s=>{
+    html+=`<tr><td>${fmt(s)}</td><td><input type='checkbox' ${vaultNeeded[s]?"checked":""} onchange='vaultNeeded[${s}]=this.checked'></td><td><input type='checkbox' ${supplyNeeded[s]?"checked":""} onchange='supplyNeeded[${s}]=this.checked'></td></tr>`;
+  });
+  document.getElementById("vsTable").innerHTML=html;
+}
+
+function generateSchedule(){
+  staff.forEach(p=>{p._lastRole=null; p._roleStreak=0; p._lastDisp=null; p._dispStreak=0;});
+  const sched={};
+  slots.forEach(s=>{
+    sched[s]={}; ROLES.forEach(r=>sched[s][r]="");
+    if(vaultNeeded[s]) sched[s]["Vault Tech"]="(needs staffing)";
+    if(supplyNeeded[s]) sched[s]["Supply Tech"]="(needs staffing)";
+    // Dispensing assignment
+    let elig=staff.filter(p=>p.roles.Dispensing);
+    let pick=elig.find(p=>p._lastDisp===s-60 && p._dispStreak<2);
+    if(!pick) pick=elig[s%elig.length];
+    if(pick){sched[s].Dispensing=pick.name; pick._lastDisp=s; pick._dispStreak=(pick._dispStreak||0)+1;} else sched[s].Dispensing="(needs staffing)";
+    // Other roles
+    ["Intake","Filling","Messages"].forEach(r=>{
+      let pool=staff.filter(p=>p.roles[r] && sched[s][r]==="");
+      let cont=pool.find(p=>p._lastRole===r && p._lastSlot===s-60 && p._roleStreak<2);
+      let sel=cont||pool[Math.floor(Math.random()*pool.length)];
+      if(sel){sched[s][r]=sel.name; sel._lastRole=r; sel._lastSlot=s; sel._roleStreak=(sel._roleStreak||0)+1;}
+      else sched[s][r]="(needs staffing)";
+    });
+  });
+  return sched;
+}
+
+function renderSchedule(){
+  const sched=generateSchedule();
+  let html="<tr><th>Time</th>"+ROLES.map(r=>`<th>${r}</th>`).join("")+"</tr>";
+  slots.forEach(s=>{
+    html+=`<tr><td>${fmt(s)}</td>`+ROLES.map(r=>`<td>${sched[s][r]}</td>`).join("")+"</tr>`;
+  });
+  document.getElementById("schedTable").innerHTML=html;
+  let stHtml="<tr><th>Time</th><th>Lunch</th><th>Appointments</th></tr>";
+  slots.forEach(s=>{stHtml+=`<tr><td>${fmt(s)}</td><td></td><td></td></tr>`;});
+  document.getElementById("statusTable").innerHTML=stHtml;
+}
+
+document.getElementById("addBtn").onclick=()=>{
+  const name=document.getElementById("newName").value.trim();
+  if(name){const roles={}; ROLES.forEach(r=>roles[r]=true); staff.push({name,roles}); renderStaff();}
+  document.getElementById("newName").value="";
+};
+
+document.getElementById("genBtn").onclick=()=>renderSchedule();
+document.getElementById("printBtn").onclick=()=>window.print();
+
+renderVS();
+</script>
+</body>
+</html>
